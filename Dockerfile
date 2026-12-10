@@ -62,13 +62,24 @@ COPY src/ src/
 # continuations) so the ARG values are expanded by the shell.
 RUN python -c "from huggingface_hub import snapshot_download; \
     snapshot_download(repo_id='${HF_MODEL_REPO}', \
-    revision='${HF_MODEL_REVISION}', local_dir='/app/models/setfit')"
+    revision='${HF_MODEL_REVISION}', local_dir='/app/models/setfit')" \
+    && groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid 1000 --no-create-home --home-dir /tmp --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app \
+    && chmod -R a+rX /app
 
-ENV PYTHONUNBUFFERED=1 \
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src \
+    HOME=/tmp \
+    HF_HOME=/tmp/hf \
+    TORCH_HOME=/tmp/torch \
+    XDG_CACHE_HOME=/tmp \
     EEA_QI_DEVICE=cpu \
     EEA_QI_HOST=0.0.0.0 \
     HF_HUB_OFFLINE=1
+
+USER appuser
 
 EXPOSE 8100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \

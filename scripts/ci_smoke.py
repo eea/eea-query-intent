@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import time
 import unittest
 import urllib.error
@@ -22,9 +23,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 BASE = "http://127.0.0.1:8100"
-# Written into the container workdir (root-owned, not world-writable like
-# /tmp): Jenkins docker-cps the file back out of /app/junit-smoke.xml.
-JUNIT_PATH = Path("/app/junit-smoke.xml")
+DEFAULT_JUNIT_NAME = "junit-smoke.xml"
 
 ELIGIBLE_PROBE = "why are co2 emissions increasing in europe?"
 KEYWORD_PROBE = "plastic waste"
@@ -161,7 +160,14 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual(status, 404)
 
 
-def write_junit(records: list[tuple[str, str, str]]) -> None:
+def resolve_junit_path(argv: list[str]) -> Path:
+    """Resolve the JUnit XML output path from argv or the system temp dir."""
+    if len(argv) > 1 and argv[1]:
+        return Path(argv[1])
+    return Path(tempfile.gettempdir()) / DEFAULT_JUNIT_NAME
+
+
+def write_junit(records: list[tuple[str, str, str]], junit_path: Path) -> None:
     """Write one <testcase> per test (records: name, kind, detail)."""
     failures = sum(1 for _, kind, _ in records if kind == "failed")
     errors = sum(1 for _, kind, _ in records if kind == "error")
@@ -189,14 +195,12 @@ def write_junit(records: list[tuple[str, str, str]]) -> None:
             ET.SubElement(testcase, "error", {"message": detail or "unexpected error"})
         elif kind == "skipped":
             ET.SubElement(testcase, "skipped", {"message": detail})
-    JUNIT_PATH.write_text(ET.tostring(testsuite, encoding="unicode"))
-    print(f"junit written to {JUNIT_PATH}")
+    junit_path.write_text(ET.tostring(testsuite, encoding="unicode"))
+    print(f"junit written to {junit_path}")
 
 
 def main() -> int:
-    # Wait for the service: the model cold-starts on first boot. Bounded by
-    # a real wall-clock deadline with short per-attempt timeouts, so a hung
-    # endpoint cannot stretch the stage for tens of minutes.
+    junit_path = resolve_junit_path(sys.argv)
     deadline = time.monotonic() + 240
     healthy = False
     while time.monotonic() < deadline:
@@ -210,7 +214,8 @@ def main() -> int:
         time.sleep(2)
     if not healthy:
         write_junit(
-            [("service_start", "error", "service did not become healthy within 240s")]
+            [("service_start", "error", "service did not become healthy within 240s")],
+            junit_path,
         )
         return 1
 
@@ -219,7 +224,7 @@ def main() -> int:
     suite(result)
 
     records = [(str(test), kind, detail) for test, kind, detail in result.records]
-    write_junit(records)
+    write_junit(records, junit_path)
     ok = result.wasSuccessful() and all(kind == "passed" for _, kind, _ in records)
     for name, kind, detail in records:
         if kind != "passed":
